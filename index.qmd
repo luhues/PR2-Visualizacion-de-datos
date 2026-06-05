@@ -9,6 +9,7 @@ format:
     theme: cosmo
     toc: false
     page-layout: full
+    self-contained: true
 editor: visual
 ---
 
