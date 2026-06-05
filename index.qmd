@@ -1,0 +1,1749 @@
+---
+title: "La Administración Digital en Europa y España: una historia sobre cómo la ciudadanía avanza en el uso de los servicios públicos digitales"
+subtitle: "El 72% de los europeos utiliza los servicios electrónicos de las Administraciones Públicas"
+## author: "Lucia Huergo"
+
+format:
+  html:
+    css: styles.css
+    theme: cosmo
+    toc: false
+    page-layout: full
+editor: visual
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+library(tidyverse)
+library(janitor)
+library(lubridate)
+library(plotly)
+library(DT)
+library(scales)
+library(htmltools)
+library(countrycode)
+library(giscoR)
+library(ggtext)
+library(crosstalk)
+library(dplyr)
+library(tidyr)
+library(readr)
+library(stringr)
+library(forcats)
+library(janitor)
+library(sf)
+
+knitr::opts_chunk$set(warning = FALSE, message = FALSE)
+```
+
+```{r}
+#| echo: false
+
+ ########## SECCION 1 : PANORAMA EUROPEO  y KPIs##########
+# 1. Leer CSVs
+data_2025_raw <- read.csv(
+  "datos/2025-individuals-isoc_ciegi_ac__custom_20332827_linear.csv",
+  stringsAsFactors = FALSE
+)
+
+data_2022_2024_raw <- read.csv(
+  "datos/2022-24isoc_ciegi_ac__custom_21680618_linear_2_0.csv",
+  stringsAsFactors = FALSE
+)
+
+# data_2025_ge_raw <- read.csv(
+#   "datos/2025-general-isoc_ciegi_ac__custom_21740753_linear_2_0.csv",
+#   stringsAsFactors = FALSE
+# )
+
+# 2. Preparar datos 2025
+map_2025 <- data_2025_raw |>
+  filter(
+    TIME_PERIOD == 2025,
+    unit == "Percentage of individuals",
+    ind_type == "All individuals"
+  ) |>
+  select(geo, OBS_VALUE) |>
+  rename(value_2025 = OBS_VALUE) |>
+  filter(
+    !geo %in% c(
+      "European Union - 27 countries (from 2020)",
+      "European Union - 28 countries (2013-2020)",
+      "Euro area - 20 countries (from 2023)",
+      "Euro area - 19 countries  (2015-2022)"
+    )
+  ) |>
+  mutate(
+    iso3 = case_when(
+      geo == "Türkiye" ~ "TUR",
+      geo == "Kosovo*" ~ "XKX",
+      TRUE ~ countrycode(geo, origin = "country.name", destination = "iso3c")
+    )
+  )
+
+# 3. Preparar 2022
+map_2022 <- data_2022_2024_raw |>
+  filter(
+    TIME_PERIOD == 2022,
+    unit == "PC_IND",
+    ind_type == "IND_TOTAL"
+  ) |>
+  select(geo, OBS_VALUE) |>
+  rename(
+    iso2 = geo,
+    value_2022 = OBS_VALUE
+  ) |>
+  mutate(
+    iso3 = case_when(
+      iso2 == "XK" ~ "XKX",
+      TRUE ~ countrycode(iso2, origin = "iso2c", destination = "iso3c")
+    )
+  )
+
+# 4. Unir 2025 con 2022 y calcular cambio + ranking
+map_data <- map_2025 |>
+  left_join(map_2022 |> select(iso3, value_2022), by = "iso3") |>
+  mutate(
+    change_2022_2025 = value_2025 - value_2022
+  ) |>
+  arrange(desc(value_2025)) |>
+  mutate(
+    rank_2025 = row_number(),
+    total_countries = n()
+  )
+
+# Crear KPIs sobre países
+
+top_country <- map_data |>
+  filter(!is.na(value_2025)) |>
+  slice_max(order_by = value_2025, n = 1, with_ties = FALSE)
+
+spain_kpi <- map_data |>
+  filter(geo == "Spain")
+
+most_improved <- map_data |>
+  filter(!is.na(change_2022_2025)) |>
+  slice_max(order_by = change_2022_2025, n = 1, with_ties = FALSE)
+
+avg_2025 <- map_data |>
+  summarise(avg = mean(value_2025, na.rm = TRUE))
+
+kpi_leader_country <- top_country$geo
+kpi_leader_value   <- round(top_country$value_2025, 1)
+
+kpi_spain_rank     <- spain_kpi$rank_2025
+kpi_spain_total    <- spain_kpi$total_countries
+kpi_spain_value    <- round(spain_kpi$value_2025, 1)
+#kpi_spain_change   <- round(spain_kpi$change_2022_2025, 1)
+
+kpi_growth_country <- most_improved$geo
+kpi_growth_value   <- round(most_improved$change_2022_2025, 1)
+
+kpi_avg_2025       <- round(avg_2025$avg, 1)
+spain_gap_leader <- round(kpi_leader_value - kpi_spain_value, 1) # distancia de España al lider
+
+
+# pintar las KPI
+div(
+  class = "kpi-grid",
+  
+  div(
+    class = "kpi-card",
+    tags$div(class = "kpi-label", "Líder europeo en 2025"),
+    tags$div(class = "kpi-value", kpi_leader_country),
+    tags$div(class = "kpi-note", paste0(kpi_leader_value, "%"))
+  ),
+  
+  div(
+    class = "kpi-card",
+    tags$div(class = "kpi-label", "España en el ranking"),
+    tags$div(class = "kpi-value", paste0(kpi_spain_rank, " de ", kpi_spain_total)),
+    tags$div(class = "kpi-note", paste0(kpi_spain_value, "% en 2025"))
+  ),
+  
+  div(
+    class = "kpi-card",
+    tags$div(class = "kpi-label", "Mayor crecimiento 2022–2025"),
+    tags$div(class = "kpi-value", kpi_growth_country),
+    tags$div(class = "kpi-note kpi-positive", paste0("+", kpi_growth_value, " p.p."))
+  ),
+  
+  div(
+    class = "kpi-card",
+    tags$div(class = "kpi-label", "Media de uso en 2025"),
+    tags$div(
+      class = "kpi-value kpi-accent",
+      paste0(kpi_avg_2025, "%")
+    ),
+    tags$div(class = "kpi-note", "Promedio de los países europeos analizados")
+),
+  
+  div(
+    class = "kpi-card",
+    tags$div(class = "kpi-label", "Distancia de España al líder"),
+    tags$div(class = "kpi-value", paste0(spain_gap_leader, " p.p.")),
+    tags$div(class = "kpi-note", paste0(kpi_leader_country, " encabeza el ranking"))
+  )
+)
+```
+
+::: story-title
+Europa avanza, pero no todos los países avanzan al mismo ritmo
+:::
+
+::: story-subtitle
+Uso de la administración electrónica por país en Europa en 2025
+:::
+
+```{r}
+#| echo: false
+#| 
+# 5. Descargar geometrías
+world_map <- gisco_get_countries(
+  resolution = "20",
+  epsg = "4326"
+)
+
+europe_map <- world_map |>
+  filter(ISO3_CODE %in% map_data$iso3)
+
+# 6. Unir mapa + datos y crear tooltip enriquecido
+map_df <- europe_map |>
+  left_join(map_data, by = c("ISO3_CODE" = "iso3")) |>
+  mutate(
+    tooltip = if_else(
+      is.na(value_2025),
+      paste0("<b>", NAME_ENGL, "</b><br>Sin datos"),
+      paste0(
+        "<b>", geo, "</b>",
+        "<br>Valor 2025: ", round(value_2025, 1), "%",
+        "<br>Valor 2022: ", ifelse(is.na(value_2022), "Sin dato", paste0(round(value_2022, 1), "%")),
+        "<br>Cambio 2022–2025: ", ifelse(
+          is.na(change_2022_2025),
+          "Sin dato",
+          paste0(
+            ifelse(change_2022_2025 > 0, "+", ""),
+            round(change_2022_2025, 1),
+            " p.p."
+          )
+        ),
+        "<br>Posición 2025: ", rank_2025, " de ", total_countries
+      )
+    )
+  )
+
+# 6.1 Forzar que siga siendo un objeto sf con geometría activa
+map_df <- sf::st_as_sf(map_df)
+sf::st_geometry(map_df) <- "geometry"
+
+# 7. Mapa base
+p_map <- ggplot() +
+  geom_sf(
+    data = map_df,
+    aes(fill = value_2025, text = tooltip),
+    color = "white",
+    linewidth = 0.2
+  ) +
+  coord_sf(
+    xlim = c(-25, 55),
+    ylim = c(34, 72),
+    expand = FALSE
+  ) +
+  scale_fill_viridis_c(
+    option = "C",
+    direction = -1,
+    na.value = "grey92",
+    name = "% uso 2025",
+    labels = \(x) paste0(round(x, 0), "%")
+  ) +
+  theme_void() +
+  theme(
+    plot.title = element_text(face = "bold", size = 16),
+    plot.subtitle = element_text(size = 11),
+    legend.position = "right",
+    plot.caption = element_text(size = 9, color = "grey40")
+  )
+
+# 8. Crear el mapa - añadir opciones de visualización
+p_map_plotly <- ggplotly(
+  p_map,
+  tooltip = "text"
+) |>
+  style(hoveron = "fills") |>
+  layout(
+    title = list(x = 0),
+    margin = list(l = 0, r = 0, t = 60, b = 0),
+    hoverlabel = list(
+      bgcolor = "white",
+      font = list(color = "black", size = 12)
+    ),
+    dragmode = "zoom"
+  ) |>
+  config(
+    displayModeBar = TRUE,
+    displaylogo = FALSE,
+    scrollZoom = TRUE,
+    modeBarButtonsToRemove = c(
+      "select2d",
+      "lasso2d",
+      "hoverClosestCartesian",
+      "hoverCompareCartesian",
+      "toggleSpikelines"
+    )
+  )
+```
+
+:::::: story-row
+::: chart-card
+```{r}
+#| echo: false
+p_map_plotly
+```
+:::
+
+:::: story-side-text
+::: chart-source
+Fuente: Eurostat (isoc_ciegi_ac)
+:::
+<strong>Europa avanza</strong>, pero no todos los países avanzan al mismo ritmo <br>
+El mapa muestra una adopción desigual de la administración electrónica en 2025 <br>
+La ciudadanía europea usa cada vez más los servicios públicos digitales, pero ese avance no se reparte por igual.
+<ul>
+<li>En el norte y oeste de Europa aparecen niveles de uso muy altos, mientras que en parte del este y de los Balcanes el acceso sigue siendo más limitado.</li>
+<li>España mejora respecto a 2022, aunque todavía no forma parte del grupo de cabeza.</li></ul>
+Esta primera imagen sitúa el punto de partida de la historia: la digitalización existe, pero no ofrece la misma experiencia ni las mismas oportunidades en todo el continente.
+::::
+::::::
+
+::: story-title
+La evolución no ha sido igual
+:::
+
+::: story-subtitle
+Evolución de los países europeos de 2022 a 2025
+:::
+
+```{r}
+#| echo: false
+
+ ########## SECCION 2 : La evolución no ha sido igual ##########
+
+# Preparar serie temporal 2022–2024
+ts_2022_2024 <- data_2022_2024_raw |>
+  filter(
+    TIME_PERIOD %in% c(2022, 2023, 2024),
+    unit == "PC_IND",
+    ind_type == "IND_TOTAL"
+  ) |>
+  transmute(
+    year = TIME_PERIOD,
+    value = OBS_VALUE,
+    country = case_when(
+      geo == "EU27_2020" ~ "European Union - 27 countries (from 2020)",
+      geo == "EL" ~ "Greece",
+      geo == "TR" ~ "Türkiye",
+      geo == "XK" ~ "Kosovo*",
+      TRUE ~ countrycode(geo, origin = "iso2c", destination = "country.name")
+    )
+  )
+
+# Preparar serie temporal 2025
+ts_2025 <- data_2025_raw |>
+  filter(
+    TIME_PERIOD == 2025,
+    unit == "Percentage of individuals",
+    ind_type == "All individuals"
+  ) |>
+  transmute(
+    year = TIME_PERIOD,
+    value = OBS_VALUE,
+    country = geo
+  )
+
+# Unir serie completa
+ts_all <- bind_rows(ts_2022_2024, ts_2025) |>
+  filter(!is.na(country)) |>
+  distinct(country, year, .keep_all = TRUE)
+
+# Ranking de referencia en 2025
+rank_2025_ts <- ts_all |>
+  filter(
+    year == 2025,
+    !country %in% c("Kosovo*")
+  ) |>
+  arrange(desc(value))
+
+top3_2025 <- rank_2025_ts |>
+  filter(
+    country != "Spain",
+    country != "European Union - 27 countries (from 2020)"
+  ) |>
+  slice_head(n = 3) |>
+  pull(country)
+
+bottom3_2025 <- rank_2025_ts |>
+  filter(
+    country != "Spain",
+    country != "European Union - 27 countries (from 2020)"
+  ) |>
+  slice_tail(n = 3) |>
+  pull(country)
+
+selected_default <- unique(c(
+  "Spain",
+  "European Union - 27 countries (from 2020)",
+  top3_2025,
+  bottom3_2025
+))
+
+# Etiquetas y grupos visuales
+ts_plot <- ts_all |>
+  mutate(
+    country_label = case_when(
+      country == "European Union - 27 countries (from 2020)" ~ "UE-27",
+      TRUE ~ country
+    ),
+    line_group = case_when(
+      country == "Spain" ~ "España",
+      country == "European Union - 27 countries (from 2020)" ~ "UE-27",
+      country %in% top3_2025 ~ "Top 3 2025",
+      country %in% bottom3_2025 ~ "Bottom 3 2025",
+      TRUE ~ "Otros"
+    ),
+    draw_order = case_when(
+      country == "Spain" ~ 4,
+      country == "European Union - 27 countries (from 2020)" ~ 3,
+      country %in% top3_2025 ~ 2,
+      country %in% bottom3_2025 ~ 2,
+      TRUE ~ 1
+    )
+  ) |>
+  arrange(draw_order, country, year)
+
+# Colores
+group_colors <- c(
+  "España" = "#C0392B",
+  "UE-27" = "#1F77B4",
+  "Top 3 2025" = "#148F77",
+  "Bottom 3 2025" = "#AF601A",
+  "Otros" = "#B0B7C3"
+)
+
+# Crear gráfico plotly
+p_ts <- plot_ly()
+
+for (ct in unique(ts_plot$country)) {
+  
+  df_ct <- ts_plot |>
+    filter(country == ct)
+  
+  group_name <- unique(df_ct$line_group)
+  label_name <- unique(df_ct$country_label)
+  
+  line_color <- unname(group_colors[group_name])
+  
+  line_width <- case_when(
+    group_name == "España" ~ 4,
+    group_name == "UE-27" ~ 3,
+    TRUE ~ 2
+  )
+  
+  line_dash <- case_when(
+    group_name == "UE-27" ~ "dash",
+    TRUE ~ "solid"
+  )
+  
+  visible_state <- if (ct %in% selected_default) TRUE else "legendonly"
+  
+  p_ts <- p_ts |>
+    add_lines(
+      data = df_ct,
+      x = ~year,
+      y = ~value,
+      name = label_name,
+      text = ~paste0(
+        "<b>", country_label, "</b>",
+        "<br>Año: ", year,
+        "<br>Uso de e-government: ", round(value, 1), "%"
+      ),
+      hoverinfo = "text",
+      line = list(
+        color = line_color,
+        width = line_width,
+        dash = line_dash
+      ),
+      marker = list(size = 7),
+      visible = visible_state,
+      showlegend = TRUE
+    )
+}
+
+p_ts <- p_ts |>
+  layout(
+    # title = list(
+    #   text = paste0(
+    #     "Evolución comparada del uso de la administración electrónica",
+    #     "<br><sup>España, UE-27, países líderes y países rezagados (2022–2025)</sup>"
+    #   ),
+    #   x = 0
+    # ),
+    xaxis = list(
+      title = "",
+      tickvals = c(2022, 2023, 2024, 2025),
+      showgrid = FALSE
+    ),
+    yaxis = list(
+      title = "% de individuos",
+      ticksuffix = "%",
+      gridcolor = "#E5E7EB",
+      rangemode = "tozero"
+    ),
+    legend = list(
+      orientation = "h",
+      x = 0,
+      y = -0.18
+    ),
+    hoverlabel = list(
+      bgcolor = "white",
+      font = list(color = "black", size = 12)
+    ),
+    margin = list(l = 60, r = 20, t = 80, b = 90),
+    plot_bgcolor = "white",
+    paper_bgcolor = "white"
+  ) |>
+  config(displayModeBar = FALSE)
+
+#p_ts
+
+```
+
+:::::: story-row
+::: chart-card
+```{r}
+#| echo: false
+p_ts
+```
+:::
+
+:::: story-side-text
+::: chart-source
+Fuente: Eurostat (isoc_ciegi_ac), serie 2022-2025
+:::
+
+Desde 2022 , España se sitúa por encima de la media europea, lo que indica una implantación sólida de la administración digital. <br>
+Sin embargo, los países líderes se mantienen a mucha distancia y apenas dejan margen para alcanzarlos en el corto plazo. <br>
+En el otro extremo, los países rezagados avanzan más despacio, lo que revela trayectorias de digitalización muy distintas dentro de Europa. La historia aquí no es solo quién va bien, sino quién consigue acelerar y quién corre el riesgo de quedarse atrás.
+::::
+::::::
+
+
+```{r}
+#| echo: false
+
+ ########## SECCION 3 : Grupos de edad ##########
+
+```
+
+::: story-title
+La edad sigue marcando diferencias en el uso de la administración electrónica
+:::
+
+::: story-subtitle
+Los países están ordenados según la distancia entre la población más joven y la de 65 a 74 años
+:::
+
+
+
+```{r}
+#| echo: false
+#| results: false
+#| fig-show: hide
+
+age_order <- c(
+  "Individuals, 16 to 24 years old",
+  "Individuals, 25 to 34 years old",
+  "Individuals, 35 to 44 years old",
+  "Individuals, 45 to 54 years old",
+  "Individuals, 55 to 64 years old",
+  "Individuals, 65 to 74 years old"
+)
+
+age_labels <- c(
+  "Individuals, 16 to 24 years old" = "16–24",
+  "Individuals, 25 to 34 years old" = "25–34",
+  "Individuals, 35 to 44 years old" = "35–44",
+  "Individuals, 45 to 54 years old" = "45–54",
+  "Individuals, 55 to 64 years old" = "55–64",
+  "Individuals, 65 to 74 years old" = "65–74"
+)
+
+
+#eu_name <- "European Union - 27 countries (from 2020)"
+
+age_2025 <- data_2025_raw |>
+  filter(
+    TIME_PERIOD == 2025,
+    unit == "Percentage of individuals",
+    ind_type %in% age_order,
+    geo != "European Union - 27 countries (from 2020)",
+    geo != "European Union - 27 countries"
+  ) |>
+  select(geo, ind_type, OBS_VALUE) |>
+  rename(value = OBS_VALUE) |>
+  filter(!is.na(value))
+
+# Ordenar países por la brecha entre jóvenes y mayores
+age_gap_order <- age_2025 |>
+  filter(ind_type %in% c(
+    "Individuals, 16 to 24 years old",
+    "Individuals, 65 to 74 years old"
+  )) |>
+  mutate(age_group = recode(ind_type, !!!age_labels)) |>
+  select(geo, age_group, value) |>
+  pivot_wider(names_from = age_group, values_from = value) |>
+  mutate(gap_age = `16–24` - `65–74`) |>
+  filter(!is.na(gap_age)) |>
+  arrange(desc(gap_age))
+
+country_order <- age_gap_order$geo
+
+
+age_heat <- age_2025 |>
+  mutate(
+    age_group = recode(ind_type, !!!age_labels),
+    geo = factor(geo, levels = country_order),
+    age_group = factor(age_group, levels = c("16–24", "25–34", "35–44", "45–54", "55–64", "65–74"))
+  ) |>
+  left_join(
+    age_gap_order |>
+      select(geo, gap_age),
+    by = "geo"
+  ) |>
+  mutate(
+    tooltip = paste0(
+      "<b>", geo, "</b>",
+      "<br>Grupo de edad: ", age_group,
+      "<br>Uso e-administración: ", round(value, 1), "%",
+      "<br>Brecha 16–24 vs 65–74: ", round(gap_age, 1), " p.p."
+    )
+  )
+
+
+# KPIs narrativos
+spain_gap_age <- age_gap_order |>
+  filter(geo == "Spain") |>
+  pull(gap_age)
+
+#eu_gap_age <- age_gap_order |>
+ # filter(geo == eu_name) |>
+  #pull(gap_age)
+
+largest_gap_country <- age_gap_order |>
+  slice_max(order_by = gap_age, n = 1, with_ties = FALSE)
+
+smallest_gap_country <- age_gap_order |>
+  slice_min(order_by = gap_age, n = 1, with_ties = FALSE)
+
+
+# Heatmap base
+p_age_heat <- ggplot(
+  age_heat,
+  aes(
+    x = age_group,
+    y = geo,
+    fill = value,
+    text = tooltip
+  )
+) +
+  geom_tile(color = "white", linewidth = 0.5) +
+  scale_fill_viridis_c(
+    option = "C",
+    direction = -1,
+    name = "% uso 2025",
+    labels = \(x) paste0(round(x, 0), "%")
+  ) +
+  labs(
+   # title = "Uso de la administración electrónica por edad y país en 2025",
+    #subtitle = "Los países están ordenados por la brecha entre la población más joven y la de 65–74 años",
+    x = "Grupo de edad",
+    y = NULL
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+  #  plot.title = element_text(face = "bold", size = 16, color = "#16324f"),
+   # plot.subtitle = element_text(size = 11, color = "#5b6b7a"),
+    axis.text.x = element_text(size = 11, color = "#30475e"),
+    axis.text.y = element_text(size = 9, color = "#30475e"),
+    axis.title.x = element_text(size = 11, color = "#30475e"),
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
+
+p_age_heatmap_plotly <- ggplotly(
+  p_age_heat,
+  tooltip = "text",
+ # height = 760
+) |>
+  layout(
+    margin = list(l = 20, r = 20, t = 40, b = 50),
+    hoverlabel = list(
+      bgcolor = "white",
+      font = list(color = "black", size = 12)
+    )
+  ) |>
+  config(displayModeBar = FALSE) 
+```
+
+:::::: story-row
+::: chart-card
+```{r}
+#| echo: false
+p_age_heatmap_plotly
+```
+:::
+
+:::: story-side-text
+::: chart-source
+Fuente: Eurostat (isoc_ciegi_ac), grupos de edad, 2025
+:::
+
+<ul><li> La edad sigue siendo uno de los factores que más influyen en el uso de la administración electrónica. En la mayoría de los países, las personas jóvenes recurren a estos servicios con mucha más frecuencia que la población de 65 a 74 años.</li>
+
+<li>Algunos presentan niveles de uso relativamente altos, pero esconden diferencias importantes entre generaciones..</li>
+
+<li> En este contexto, España no solo destaca por su posición general, sino también por la distancia entre los grupos de menor y mayor edad. Esta comparación ayuda a entender mejor hasta qué punto la digitalización pública está llegando de forma equilibrada a toda la ciudadanía.</li></ul>
+
+::::
+::::::
+
+::: section-divider
+:::
+
+::: story-title
+¿Hay diferencias según la situación laboral?
+:::
+
+::: story-subtitle
+La comparación entre estudiantes, personas ocupadas, desempleadas y retiradas muestra perfiles de uso muy distintos según el país
+:::
+
+```{r}
+#| echo: false
+
+
+########## SECCION : Situación laboral  ##########
+
+labour_raw <- read.csv(
+  "datos/2025-Employees_isoc_ciegi_ac__custom_21697896_linear.csv",
+  stringsAsFactors = FALSE
+)
+
+# 1. Preparar datos usando geo como clave principal
+labour_plot <- labour_raw |>
+  clean_names() |>
+  filter(
+    time_period == 2025,
+    unit == "PC_IND",
+    ind_type %in% c("STUD", "SAL_SELF_FAM", "UNE", "RETIR_OTHER")
+  ) |>
+  transmute(
+    country_code = geo,
+    group = case_when(
+      ind_type == "STUD" ~ "Estudiantes",
+      ind_type == "SAL_SELF_FAM" ~ "Trabajadores",
+      ind_type == "UNE" ~ "Desempleados",
+      ind_type == "RETIR_OTHER" ~ "Retirados"
+    ),
+    value = as.numeric(obs_value)
+  ) |>
+  mutate(
+    country = case_when(
+      country_code == "AL" ~ "Albania",
+      country_code == "AT" ~ "Austria",
+      country_code == "BA" ~ "Bosnia y Herzegovina",
+      country_code == "BE" ~ "Bélgica",
+      country_code == "BG" ~ "Bulgaria",
+      country_code == "CY" ~ "Chipre",
+      country_code == "CZ" ~ "Chequia",
+      country_code == "DE" ~ "Alemania",
+      country_code == "DK" ~ "Dinamarca",
+      country_code == "EE" ~ "Estonia",
+      country_code == "EL" ~ "Grecia",
+      country_code == "ES" ~ "España",
+      country_code == "EU27_2020" ~ "UE-27",
+      country_code == "FI" ~ "Finlandia",
+      country_code == "FR" ~ "Francia",
+      country_code == "HR" ~ "Croacia",
+      country_code == "HU" ~ "Hungría",
+      country_code == "IE" ~ "Irlanda",
+      country_code == "IT" ~ "Italia",
+      country_code == "LT" ~ "Lituania",
+      country_code == "LU" ~ "Luxemburgo",
+      country_code == "LV" ~ "Letonia",
+      country_code == "ME" ~ "Montenegro",
+      country_code == "MK" ~ "Macedonia del Norte",
+      country_code == "MT" ~ "Malta",
+      country_code == "NL" ~ "Países Bajos",
+      country_code == "NO" ~ "Noruega",
+      country_code == "PL" ~ "Polonia",
+      country_code == "PT" ~ "Portugal",
+      country_code == "RO" ~ "Rumanía",
+      country_code == "RS" ~ "Serbia",
+      country_code == "SE" ~ "Suecia",
+      country_code == "SI" ~ "Eslovenia",
+      country_code == "SK" ~ "Eslovaquia",
+      country_code == "TR" ~ "Türkiye",
+      country_code == "XK" ~ "Kosovo",
+      TRUE ~ country_code
+    )
+  ) |>
+  group_by(country_code, country) |>
+  mutate(
+    gap = max(value, na.rm = TRUE) - min(value, na.rm = TRUE)
+  ) |>
+  ungroup() |>
+  mutate(
+    group = factor(
+      group,
+      levels = c("Estudiantes", "Trabajadores", "Desempleados", "Retirados")
+    )
+  )
+
+# 2. Comprobación opcional: España debe tener 4 filas
+# labour_plot |> filter(country_code == "ES") |> arrange(group)
+
+# 3. Países destacados para la historia
+highlight_codes <- c("ES", "EU27_2020", "DK", "NL", "RO")
+
+background_data <- labour_plot |>
+  filter(!country_code %in% highlight_codes) |>
+  arrange(country_code, group)
+
+highlight_data <- labour_plot |>
+  filter(country_code %in% highlight_codes) |>
+  arrange(country_code, group)
+
+highlight_colors <- c(
+  "ES" = "#D1495B",
+  "EU27_2020" = "#7A7A7A",
+  "DK" = "#1F78B4",
+  "NL" = "#FF8C42",
+  "RO" = "#6A3D9A"
+)
+
+# 4. Figura Plotly
+fig <- plot_ly()
+
+# Fondo: resto de países en gris
+for (cc in unique(background_data$country_code)) {
+  d <- background_data |>
+    filter(country_code == cc) |>
+    arrange(group)
+
+  if (nrow(d) == 0) next
+
+  fig <- fig |>
+    add_trace(
+      data = d,
+      x = ~group,
+      y = ~value,
+      type = "scatter",
+      mode = "lines",
+      line = list(color = "rgba(140,140,140,0.20)", width = 1),
+      hoverinfo = "skip",
+      showlegend = FALSE,
+      inherit = FALSE
+    )
+}
+
+# Países destacados con tooltips
+for (cc in highlight_codes) {
+  d <- highlight_data |>
+    filter(country_code == cc) |>
+    arrange(group) |>
+    mutate(
+      tooltip = paste0(
+        "<b>", country, "</b>",
+        " (", country_code, ")",
+        "<br>Grupo: ", group,
+        "<br>Uso 2025: ", round(value, 1), "%",
+        "<br>Brecha interna: ", round(gap, 1), " p.p."
+      )
+    )
+
+  if (nrow(d) == 0) next
+
+  fig <- fig |>
+    add_trace(
+      data = d,
+      x = ~group,
+      y = ~value,
+      type = "scatter",
+      mode = "lines+markers",
+      text = ~tooltip,
+      hoverinfo = "text",
+      name = unique(d$country),
+      line = list(
+        color = highlight_colors[[cc]],
+        width = ifelse(cc == "ES", 4, 2.6)
+      ),
+      marker = list(
+        size = ifelse(cc == "ES", 11, 8),
+        color = highlight_colors[[cc]],
+        line = list(color = "white", width = 1.2)
+      ),
+      inherit = FALSE
+    )
+}
+
+fig <- fig |>
+  layout(
+    title = list(
+      text = "La situación laboral también separa a los países"
+    ),
+    xaxis = list(
+      title = "",
+      categoryorder = "array",
+      categoryarray = c("Estudiantes", "Trabajadores", "Desempleados", "Retirados")
+    ),
+    yaxis = list(
+      title = "% de uso en 2025",
+      range = c(0, 100),
+      ticksuffix = "%",
+      showgrid = TRUE,
+      gridcolor = "rgba(0,0,0,0.08)",
+      zeroline = FALSE
+    ),
+    legend = list(
+      orientation = "h",
+      x = 0,
+      y = 1.12
+    ),
+    margin = list(l = 60, r = 30, t = 70, b = 60),
+    plot_bgcolor = "white",
+    paper_bgcolor = "white"
+  ) |>
+  config(displayModeBar = FALSE)
+
+
+```
+
+:::: story-row
+::: chart-card
+```{r}
+#| echo: false
+fig
+```
+:::
+
+
+:::: story-side-text
+::: chart-source
+Fuente: Eurostat (isoc_ciegi_ac), grupos de situación laboral, 2025
+:::
+
+<ul><li>La situación laboral introduce diferencias claras en el uso de la administración electrónica. Estudiantes y personas ocupadas suelen mostrar niveles más altos, mientras que el uso desciende entre desempleados y retirados.</li>
+
+<li>España se mantiene por encima de la media europea, pero también reproduce esa caída en los grupos con menor vinculación al entorno digital cotidiano. La comparación muestra que no todos los perfiles sociales acceden del mismo modo a los servicios públicos digitales.</li>
+</ul>
+
+::::
+::::::
+
+
+
+::: section-divider
+:::
+
+::: story-title
+¿Qué trámites realizan los ciudadanos?
+:::
+
+::: story-subtitle
+En la Unión Europea, el uso es más frecuente en las gestiones generales y menos habitual en los servicios más específicos
+:::
+
+
+```{r}
+#| echo: false
+
+########## SECCION : Usos de la administración electrónica  ##########
+
+# 1. Leer CSV 
+raw_lines <- readLines(
+  "datos/2025-Usos-isoc_ciegi_ac__custom_21726530_linear_2_0.csv",
+  warn = FALSE,
+  encoding = "UTF-8"
+)
+
+parsed_rows <- strsplit(raw_lines, ",", fixed = TRUE)
+max_len <- max(lengths(parsed_rows))
+
+parsed_rows_fixed <- lapply(parsed_rows, function(x) {
+  length(x) <- max_len
+  x
+})
+
+egov_raw <- as_tibble(do.call(rbind, parsed_rows_fixed), .name_repair = "minimal")
+names(egov_raw) <- egov_raw[1, ] |> unlist(use.names = FALSE)
+egov_raw <- egov_raw[-1, ]
+# arreglar nombres vacíos
+names(egov_raw)[is.na(names(egov_raw)) | names(egov_raw) == ""] <- 
+  paste0("extra_", seq_len(sum(is.na(names(egov_raw)) | names(egov_raw) == "")))
+
+egov_raw <- egov_raw |>
+  mutate(
+    geo = str_replace_all(geo, '^"|"$', ""),
+    indic_is = str_replace_all(indic_is, '^"|"$', ""),
+    `Information society indicator` = str_replace_all(`Information society indicator`, '^"|"$', ""),
+    unit = str_replace_all(unit, '^"|"$', ""),
+    ind_type = str_replace_all(ind_type, '^"|"$', ""),
+    TIME_PERIOD = suppressWarnings(as.numeric(TIME_PERIOD)),
+    OBS_VALUE = suppressWarnings(as.numeric(OBS_VALUE))
+  )
+
+# 2. Filtrar UE-27 y perfil total
+eu27_use <- egov_raw |>
+  filter(
+    geo == "EU27_2020",
+    TIME_PERIOD == 2025,
+    unit == "PC_IND",
+    ind_type %in% c("IND_TOTAL", "TOTAL", "ALL_IND", "IND") | is.na(ind_type)
+  ) |>
+  transmute(
+    indicator_code = indic_is,
+    activity = `Information society indicator`,
+    value = OBS_VALUE
+  ) |>
+  filter(!is.na(value)) |>
+  distinct()
+
+# 3. Si el archivo no usa IND_TOTAL exactamente, alternativa flexible:
+if (nrow(eu27_use) == 0) {
+  eu27_use <- egov_raw |>
+    filter(
+      geo == "EU27_2020",
+      TIME_PERIOD == 2025,
+      unit == "PC_IND"
+    ) |>
+    transmute(
+      indicator_code = indic_is,
+      activity = `Information society indicator`,
+      ind_type = ind_type,
+      value = OBS_VALUE
+    ) |>
+    filter(!is.na(value)) |>
+    distinct() |>
+    group_by(activity, indicator_code) |>
+    summarise(value = mean(value, na.rm = TRUE), .groups = "drop")
+}
+
+# 4. Limpiar etiquetas
+eu27_use <- eu27_use |>
+  mutate(
+    activity = activity |>
+      str_remove("^Internet use: ") |>
+      str_remove("^Interaction with public authorities: ") |>
+      str_remove(" \\(last 12 months\\)") |>
+      str_remove(" \\(in the last 12 months\\)") |>
+      str_remove(" \\(as of 2024\\)") |>
+      str_remove(" \\(as of 2022\\)") |>
+      str_replace("^interaction with public authorities$", "Interacción con autoridades públicas") |>
+      str_replace("^website or app of public authorities$", "Uso de la web o app de organismos públicos") |>
+      str_replace("^obtaining information about services, benefits, entitlements, laws, opening hours$", "Obtener información sobre servicios, ayudas, derechos y horarios") |>
+      str_replace("^accessing personal information$", "Acceder a información personal") |>
+      str_replace("^submitting my tax declaration$", "Presentar la declaración de la renta") |>
+      str_replace("^making an appointment or a reservation$", "Pedir cita o hacer una reserva") |>
+      str_replace("^downloading or printing official forms$", "Descargar o imprimir formularios oficiales") |>
+      str_replace("^receiving official communication or documents$", "Recibir comunicaciones o documentos oficiales") |>
+      str_replace("^request official documents or certificates$", "Solicitar documentos o certificados oficiales") |>
+      str_replace("^accessing public databases or registers$", "Acceder a bases de datos o registros públicos") |>
+      str_replace("^request benefits or entitlements$", "Solicitar ayudas o prestaciones") |>
+      str_replace("^making other requests, claims or complaints$", "Presentar otras solicitudes, reclamaciones o quejas") |>
+      str_replace("^used internet, but not for obtaining personal information, accessing public databases or getting information from websites or apps$", "Usó internet, pero no para consultar info o registros públicos") |>
+      str_replace("^did not request official documents, certificates, benefits or entitlements, or make other requests, claims or complaints$", "No solicitó documentos, ayudas ni presentó reclamaciones")
+  ) |>
+  arrange(desc(value)) |>
+  mutate(activity = factor(activity, levels = rev(activity)))
+
+# 5. Gráfico
+p_use <- ggplot(eu27_use, aes(x = value, y = activity)) +
+  geom_col(fill = "#2F4DA8", width = 0.68) +
+  scale_x_continuous(
+    limits = c(0, max(eu27_use$value, na.rm = TRUE) * 1.08),
+    labels = \(x) paste0(round(x, 0), "%")
+  ) +
+  labs(
+    # title = "Uso de la administración electrónica en la UE, 2025",
+    # subtitle = "% total de usuarios. Actividades realizadas por la población, ordenadas de mayor a menor",
+    x = NULL,
+    y = NULL
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank(),
+    plot.title = element_text(face = "bold", size = 16),
+    plot.subtitle = element_text(size = 11, color = "grey30"),
+    axis.text.y = element_text(size = 10)
+  )
+
+p_use_plotly <- ggplotly(
+  p_use,
+  tooltip = c("y", "x")
+) |>
+  layout(
+    margin = list(l = 40, r = 30, t = 70, b = 40),
+    hoverlabel = list(
+      bgcolor = "white",
+      font = list(color = "black", size = 12)
+    )
+  ) |>
+  config(displayModeBar = FALSE)
+
+
+```
+:::: story-row
+::: chart-card
+```{r}
+#| echo: false
+p_use_plotly
+```
+:::
+
+
+:::: story-side-text
+::: chart-source
+Fuente: Eurostat (isoc_ciegi_ac), trámites, 2025
+:::
+
+<ul><li>Los servicios digitales más utilizados en la Unión Europea son los relacionados con la interacción general con organismos públicos. A medida que los trámites se vuelven más específicos, su uso tiende a descender.</li>
+
+<li>Esto indica que la adopción de la administración electrónica no es homogénea. Algunos servicios ya están plenamente incorporados a la rutina digital de la ciudadanía, mientras que otros siguen teniendo un alcance más limitado.</li>
+</ul>
+
+::::
+::::::
+
+
+
+<!-- ::: story-title -->
+<!-- ¿Cuáles son los motivos para no completar trámites online? -->
+<!-- ::: -->
+
+<!-- ::: story-subtitle -->
+<!-- UE‑27 como referencia y España como comparación, 2025 -->
+<!-- ::: -->
+
+<!-- ::: story-intro -->
+<!-- En la UE‑27, la principal razón para no completar trámites online no es una barrera técnica, sino la percepción de que “no hace falta” o que otra persona puede encargarse del trámite. <br> Las barreras de habilidades y de confianza también están presentes, pero afectan a una parte menor de la población, y España reproduce en gran medida este patrón europeo. -->
+<!-- ::: -->
+
+<!-- ```{r} -->
+<!-- #| echo: false -->
+
+
+
+<!-- ########## SECCION X : Motivos de no uso de la e-administración ########## -->
+
+<!-- # 1. Leer CSV  -->
+<!-- raw_lines_rtx <- readLines( -->
+<!--   "datos/2025-Reasons-isoc_ciegi_rtx__custom_21726770_linear_2_0.csv", -->
+<!--   warn = FALSE, -->
+<!--   encoding = "UTF-8" -->
+<!-- ) -->
+
+<!-- parsed_rows_rtx <- strsplit(raw_lines_rtx, ",", fixed = TRUE) -->
+<!-- max_len_rtx <- max(lengths(parsed_rows_rtx)) -->
+
+<!-- parsed_rows_rtx <- lapply(parsed_rows_rtx, function(x) { -->
+<!--   length(x) <- max_len_rtx -->
+<!--   x -->
+<!-- }) -->
+
+<!-- reasons_raw <- as.data.frame( -->
+<!--   do.call(rbind, parsed_rows_rtx), -->
+<!--   stringsAsFactors = FALSE -->
+<!-- ) -->
+
+<!-- names(reasons_raw) <- as.character(unlist(reasons_raw[1, ], use.names = FALSE)) -->
+<!-- reasons_raw <- reasons_raw[-1, , drop = FALSE] -->
+
+<!-- bad_names <- is.na(names(reasons_raw)) | names(reasons_raw) == "" -->
+<!-- names(reasons_raw)[bad_names] <- paste0("extra_", seq_len(sum(bad_names))) -->
+
+<!-- reasons_raw <- reasons_raw |> -->
+<!--   as_tibble() |> -->
+<!--   mutate( -->
+<!--     geo = stringr::str_replace_all(geo, '^"|"$', ""), -->
+<!--     indic_is = stringr::str_replace_all(indic_is, '^"|"$', ""), -->
+<!--     `Information society indicator` = stringr::str_replace_all(`Information society indicator`, '^"|"$', ""), -->
+<!--     unit = stringr::str_replace_all(unit, '^"|"$', ""), -->
+<!--     ind_type = stringr::str_replace_all(ind_type, '^"|"$', ""), -->
+<!--     TIME_PERIOD = suppressWarnings(as.numeric(TIME_PERIOD)), -->
+<!--     OBS_VALUE = suppressWarnings(as.numeric(OBS_VALUE)) -->
+<!--   ) -->
+
+<!-- # 2. Filtrar UE-27 y España -->
+<!-- reasons_plot <- reasons_raw |> -->
+<!--   filter( -->
+<!--     TIME_PERIOD == 2025, -->
+<!--     unit == "PC_IND", -->
+<!--     ind_type == "IND_TOTAL", -->
+<!--     geo %in% c("EU27_2020", "ES") -->
+<!--   ) |> -->
+<!--   transmute( -->
+<!--     geo, -->
+<!--     indic_is, -->
+<!--     reason = `Information society indicator`, -->
+<!--     value = OBS_VALUE -->
+<!--   ) |> -->
+<!--   filter(!is.na(value)) |> -->
+<!--   distinct() -->
+
+<!-- # 3. Pasar a formato ancho -->
+<!-- reasons_compare <- reasons_plot |> -->
+<!--   mutate( -->
+<!--     country = case_when( -->
+<!--       geo == "EU27_2020" ~ "UE-27", -->
+<!--       geo == "ES" ~ "España" -->
+<!--     ) -->
+<!--   ) |> -->
+<!--   select(-geo) |> -->
+<!--   pivot_wider( -->
+<!--     names_from = country, -->
+<!--     values_from = value -->
+<!--   ) |> -->
+<!--   filter(!is.na(`UE-27`)) |> -->
+<!--   mutate( -->
+<!--     España = ifelse(is.na(España), NA_real_, España), -->
+<!--     diff_es = España - `UE-27` -->
+<!--   ) -->
+
+<!-- # 4. Etiquetas limpias y familias temáticas -->
+<!-- reasons_compare <- reasons_compare |> -->
+<!--   mutate( -->
+<!--     family = case_when( -->
+<!--       indic_is == "I_IRGOVLS" ~ "Habilidades", -->
+<!--       indic_is == "I_IRGOVEID" ~ "Identificación", -->
+<!--       indic_is == "I_IRGOVNA" ~ "Disponibilidad", -->
+<!--       indic_is == "I_IRGOVNN" ~ "Necesidad", -->
+<!--       indic_is == "I_IRGOVAN" ~ "No culminó el trámite", -->
+<!--       indic_is == "I_IRGOVOP" ~ "Delegación", -->
+<!--       indic_is == "I_IRGOVOTH" ~ "Otros", -->
+<!--       indic_is == "I_IRGOVSEC" ~ "Confianza", -->
+<!--       indic_is == "I_IRGOVNNX" ~ "Necesidad", -->
+<!--       TRUE ~ "Otros" -->
+<!--     ), -->
+<!--     reason_clean = case_when( -->
+<!--       indic_is == "I_IRGOVEID" ~ "Falta de firma electrónica", -->
+<!--       indic_is == "I_IRGOVLS" ~ "Falta de habilidades o conocimientos", -->
+<!--       indic_is == "I_IRGOVNA" ~ "No había servicio online disponible", -->
+<!--       indic_is == "I_IRGOVNN" ~ "No había necesidad de hacer el trámite", -->
+<!--       indic_is == "I_IRGOVAN" ~ "Aunque lo necesitaba, no lo hizo online", -->
+<!--       indic_is == "I_IRGOVOP" ~ "Otra persona hizo el trámite", -->
+<!--       indic_is == "I_IRGOVOTH" ~ "Otros motivos", -->
+<!--       indic_is == "I_IRGOVSEC" ~ "Preocupación por la seguridad", -->
+<!--       indic_is == "I_IRGOVNNX" ~ "No solicitó ningún documento/reclamación, aunque lo necesitó", -->
+
+<!--       TRUE ~ reason -->
+<!--     ) -->
+<!--   ) |> -->
+<!--   arrange(desc(`UE-27`)) |> -->
+<!--   mutate( -->
+<!--     reason_clean = factor(reason_clean, levels = rev(reason_clean)), -->
+<!--     tooltip = paste0( -->
+<!--       "<b>", reason_clean, "</b>", -->
+<!--       "<br>Familia: ", family, -->
+<!--       "<br>UE-27: ", round(`UE-27`, 2), "%", -->
+<!--       "<br>España: ", ifelse(is.na(España), "Sin dato", paste0(round(España, 2), "%")), -->
+<!--       "<br>Diferencia España - UE-27: ", -->
+<!--       ifelse( -->
+<!--         is.na(diff_es), -->
+<!--         "Sin dato", -->
+<!--         paste0(ifelse(diff_es > 0, "+", ""), round(diff_es, 2), " p.p.") -->
+<!--       ) -->
+<!--     ) -->
+<!--   ) -->
+
+<!-- # 5. Gráfico con estilo complementario al de "problemas" -->
+<!-- p_reasons <- ggplot(reasons_compare, aes(y = reason_clean)) + -->
+<!--   geom_segment( -->
+<!--     aes( -->
+<!--       x = `UE-27`, -->
+<!--       xend = España, -->
+<!--       yend = reason_clean, -->
+<!--       text = tooltip -->
+<!--     ), -->
+<!--     color = "#D8DDE6", -->
+<!--     linewidth = 1.3, -->
+<!--     na.rm = TRUE -->
+<!--   ) + -->
+<!--   geom_col( -->
+<!--     aes(x = `UE-27`, fill = family, text = tooltip), -->
+<!--     width = 0.62, -->
+<!--     alpha = 0.38, -->
+<!--     show.legend = FALSE -->
+<!--   ) + -->
+<!--   geom_point( -->
+<!--     aes(x = España, color = family, text = tooltip), -->
+<!--     size = 4.2, -->
+<!--     na.rm = TRUE, -->
+<!--     show.legend = FALSE -->
+<!--   ) + -->
+<!--   scale_fill_manual(values = c( -->
+<!--     "Habilidades" = "#7C93C3", -->
+<!--     "Identificación" = "#9A7BB5", -->
+<!--     "Disponibilidad" = "#6FAE9B", -->
+<!--     "Necesidad" = "#C9A25D", -->
+<!--     "No culminó el trámite" = "#D97C6C", -->
+<!--     "Delegación" = "#5E9FB5", -->
+<!--     "Confianza" = "#8E7DBE", -->
+<!--     "Otros" = "#B7B7B7" -->
+<!--   )) + -->
+<!--   scale_color_manual(values = c( -->
+<!--     "Habilidades" = "#4B659D", -->
+<!--     "Identificación" = "#7C5E99", -->
+<!--     "Disponibilidad" = "#3B8E77", -->
+<!--     "Necesidad" = "#A67C2E", -->
+<!--     "No culminó el trámite" = "#B85C4C", -->
+<!--     "Delegación" = "#3E7C92", -->
+<!--     "Confianza" = "#6F5CA5", -->
+<!--     "Otros" = "#7A7A7A" -->
+<!--   )) + -->
+<!--   scale_x_continuous( -->
+<!--     labels = \(x) paste0(round(x, 0), "%"), -->
+<!--     expand = expansion(mult = c(0, 0.08)) -->
+<!--   ) + -->
+<!--   labs( -->
+<!--     title = "Motivos para no completar trámites online", -->
+<!--     subtitle = "UE-27 como referencia y España como comparación, 2025", -->
+<!--     x = NULL, -->
+<!--     y = NULL -->
+<!--   ) + -->
+<!--   theme_minimal(base_size = 13) + -->
+<!--   theme( -->
+<!--     panel.grid.major.y = element_blank(), -->
+<!--     panel.grid.minor = element_blank(), -->
+<!--     panel.grid.major.x = element_line(color = "#ECEFF4", linewidth = 0.6), -->
+<!--     plot.title = element_text(face = "bold", size = 18, color = "#2F3A4A"), -->
+<!--     plot.subtitle = element_text(size = 11, color = "#5C6675"), -->
+<!--     axis.text.y = element_text(size = 11, color = "#3C4653"), -->
+<!--     axis.text.x = element_text(size = 10, color = "#6B7280"), -->
+<!--     plot.background = element_rect(fill = "white", color = NA), -->
+<!--     panel.background = element_rect(fill = "white", color = NA) -->
+<!--   ) -->
+
+<!-- # 6. Plotly -->
+<!-- p_reasons_plotly <- ggplotly( -->
+<!--   p_reasons, -->
+<!--   tooltip = "text" -->
+<!-- ) |> -->
+<!--   layout( -->
+<!--     margin = list(l = 40, r = 30, t = 80, b = 40), -->
+<!--     hoverlabel = list( -->
+<!--       bgcolor = "white", -->
+<!--       font = list(color = "#1F2937", size = 12) -->
+<!--     ), -->
+<!--     showlegend = FALSE -->
+<!--   ) |> -->
+<!--   config(displayModeBar = FALSE) -->
+
+<!-- p_reasons_plotly -->
+<!-- ``` -->
+
+::: story-title
+¿Qué problemas se encuentran los ciudadanos?
+:::
+
+::: story-subtitle
+UE‑27 como referencia y España como comparación, 2024
+:::
+
+
+```{r}
+#| echo: false
+
+########## SECCION : Problemas encontrados  ##########
+
+
+# ========= 1. Leer y preparar datos =========
+
+problems <- read.csv(
+  "datos/Problems-isoc_ciegi_pb22__custom_21727021_linear_2_0.csv",
+  stringsAsFactors = FALSE,
+  check.names = FALSE
+)
+
+problems <- problems |>
+  mutate(
+    TIME_PERIOD = suppressWarnings(as.numeric(TIME_PERIOD)),
+    OBS_VALUE = suppressWarnings(as.numeric(OBS_VALUE))
+  )
+problems_plot <- problems |>
+  filter(
+    TIME_PERIOD == 2024,
+    unit == "PC_IND",
+    ind_type == "IND_TOTAL",
+    geo %in% c("EU27_2020", "ES"),
+    indic_is != "I_IIGOVX"   # quitamos "no issue"
+  ) |>
+  transmute(
+    geo,
+    indic_is,
+    problem = `Information society indicator`,
+    value = OBS_VALUE
+  ) |>
+  filter(!is.na(value)) |>
+  mutate(
+    country = case_when(
+      geo == "EU27_2020" ~ "UE-27",
+      geo == "ES" ~ "España"
+    )
+  ) |>
+  select(-geo) |>
+  pivot_wider(
+    names_from = country,
+    values_from = value
+  ) |>
+  mutate(
+    diff_es = España - `UE-27`,
+    family = case_when(
+      indic_is == "I_IIGOVDU" ~ "Usabilidad",
+      indic_is == "I_IIGOVTP" ~ "Usabilidad",
+      indic_is == "I_IIGOVEID" ~ "Identificación",
+      indic_is == "I_IIGOVMOB" ~ "Acceso móvil",
+      indic_is == "I_IIGOVPAY" ~ "Pago",
+      indic_is == "I_IIGOVOTH" ~ "Otros",
+      TRUE ~ "Otros"
+    ),
+    problem_clean = case_when(
+      indic_is == "I_IIGOVDU" ~ "La web o app era difícil de usar",
+      indic_is == "I_IIGOVTP" ~ "Problemas técnicos",
+      indic_is == "I_IIGOVEID" ~ "Problemas con firma o identificación electrónica",
+      indic_is == "I_IIGOVMOB" ~ "No se podía acceder desde móvil o tablet",
+      indic_is == "I_IIGOVPAY" ~ "No se pudo realizar el pago",
+      indic_is == "I_IIGOVOTH" ~ "Otros problemas",
+      TRUE ~ problem
+    )
+  ) |>
+  arrange(desc(`UE-27`)) |>
+  mutate(
+    problem_clean = factor(problem_clean, levels = rev(problem_clean)),
+    tooltip = paste0(
+      "<b>", problem_clean, "</b>",
+      "<br>Familia: ", family,
+      "<br>UE-27: ", round(`UE-27`, 2), "%",
+      "<br>España: ", round(España, 2), "%",
+      "<br>Diferencia España - UE-27: ",
+      ifelse(diff_es > 0, "+", ""), round(diff_es, 2), " p.p."
+    )
+  )
+
+# ========= 2. Gráfico ggplot =========
+
+p_problems <- ggplot(problems_plot, aes(y = problem_clean)) +
+  geom_segment(
+    aes(
+      x = `UE-27`,
+      xend = España,
+      yend = problem_clean,
+      text = tooltip
+    ),
+    color = "#D8DDE6",
+    linewidth = 1.3
+  ) +
+  geom_col(
+    aes(x = `UE-27`, fill = family, text = tooltip),
+    width = 0.62,
+    alpha = 0.38,
+    show.legend = FALSE
+  ) +
+  geom_point(
+    aes(x = España, color = family, text = tooltip),
+    size = 4.2,
+    show.legend = FALSE
+  ) +
+  scale_fill_manual(values = c(
+    "Usabilidad" = "#7C93C3",
+    "Identificación" = "#9A7BB5",
+    "Acceso móvil" = "#6FAE9B",
+    "Pago" = "#C9A25D",
+    "Otros" = "#B7B7B7"
+  )) +
+  scale_color_manual(values = c(
+    "Usabilidad" = "#4B659D",
+    "Identificación" = "#7C5E99",
+    "Acceso móvil" = "#3B8E77",
+    "Pago" = "#A67C2E",
+    "Otros" = "#7A7A7A"
+  )) +
+  scale_x_continuous(
+    labels = \(x) paste0(round(x, 0), "%"),
+    expand = expansion(mult = c(0, 0.08))
+  ) +
+  labs(
+    # title = "Problemas al usar la administración electrónica",
+    # subtitle = "UE-27 como referencia y España como comparación, 2024",
+    x = NULL,
+    y = NULL
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_line(color = "#ECEFF4", linewidth = 0.6),
+    plot.title = element_text(face = "bold", size = 18, color = "#2F3A4A"),
+    plot.subtitle = element_text(size = 11, color = "#5C6675"),
+    axis.text.y = element_text(size = 11, color = "#3C4653"),
+    axis.text.x = element_text(size = 10, color = "#6B7280"),
+    plot.background = element_rect(fill = "white", color = NA),
+    panel.background = element_rect(fill = "white", color = NA)
+  )
+
+# ========= 3. Plotly =========
+
+p_problems_plotly <- ggplotly(
+  p_problems,
+  tooltip = "text"
+) |>
+  layout(
+    title = list(x = 0),
+    margin = list(l = 40, r = 30, t = 80, b = 40),
+    hoverlabel = list(
+      bgcolor = "white",
+      font = list(color = "#1F2937", size = 12)
+    ),
+    showlegend = FALSE
+  ) |>
+  config(displayModeBar = FALSE)
+
+
+```
+:::: story-row
+::: chart-card
+```{r}
+#| echo: false
+p_problems_plotly
+```
+:::
+
+:::: story-side-text
+::: chart-source
+Fuente: Eurostat (isoc_ciegi_pb22), problemas detectados, 2024
+:::
+
+<ul><li>Entre quienes sí usan la administración electrónica, los problemas más frecuentes en Europa tienen que ver con fallos técnicos y webs difíciles de usar. <br> En España estos problemas son más habituales que en la media de la UE‑27, especialmente en lo que respecta a usabilidad, identificación digital y acceso desde el móvil.</li>
+
+<li>Si los motivos explican por qué muchas personas no llegan a hacer sus trámites online, los problemas muestran qué obstáculos encuentran quienes sí intentan usar la web de la administración, especialmente en España.</li>
+</ul>
+
+::::
+::::::
+
+
+
+::: story-title
+Más competencias digitales ¿significa más uso de la administración electrónica?
+:::
+
+::: story-subtitle
+La comparación entre países muestra una relación clara entre las habilidades digitales de la población y su uso de los servicios públicos en línea
+:::
+
+
+```{r}
+#| echo: false
+
+########## SECCION : competencias digitales  ##########
+
+
+# -----------------------------
+# 1. E-GOVERNMENT USO (2025)
+# -----------------------------
+egov_raw <- read.csv(
+  "datos/2025-individuals-isoc_ciegi_ac__custom_20332827_linear.csv",
+  stringsAsFactors = FALSE,
+  check.names = FALSE
+)
+
+egov_sel <- egov_raw |>
+  mutate(
+    TIME_PERIOD = suppressWarnings(as.numeric(TIME_PERIOD)),
+    OBS_VALUE = suppressWarnings(as.numeric(OBS_VALUE))
+  ) |>
+  filter(
+    TIME_PERIOD == 2025,
+    indic_is == "Internet use: website or app of public authorities (last 12 months)",
+    unit == "Percentage of individuals",
+    ind_type == "All individuals",
+    geo %in% c("Denmark",
+               "Netherlands",
+               "Spain",
+               "European Union - 27 countries (from 2020)",
+               "Romania")
+  ) |>
+  transmute(
+    country = case_when(
+      geo == "Denmark" ~ "Dinamarca",
+      geo == "Netherlands" ~ "Países Bajos",
+      geo == "Spain" ~ "España",
+      geo == "European Union - 27 countries (from 2020)" ~ "UE-27",
+      geo == "Romania" ~ "Rumanía"
+    ),
+    egov_use = OBS_VALUE
+  )
+
+# -----------------------------
+# 2. SKILLS DIGITALES (2025)
+# -----------------------------
+skills_raw <- read.csv(
+  "datos/2025-skills-edad-isoc_sk_dskl_i21__custom_21727176_linear_2_0.csv",
+  stringsAsFactors = FALSE,
+  check.names = FALSE
+)
+
+skills_sel <- skills_raw |>
+  mutate(
+    TIME_PERIOD = suppressWarnings(as.numeric(TIME_PERIOD)),
+    OBS_VALUE = suppressWarnings(as.numeric(OBS_VALUE))
+  ) |>
+  filter(
+    TIME_PERIOD == 2025,
+    ind_type == "IND_TOTAL",
+    indic_is == "I_DSK2_AB",
+    unit == "PC_IND",
+    geo %in% c("DK", "NL", "ES", "EU27_2020", "RO")
+  ) |>
+  transmute(
+    country = case_when(
+      geo == "DK" ~ "Dinamarca",
+      geo == "NL" ~ "Países Bajos",
+      geo == "ES" ~ "España",
+      geo == "EU27_2020" ~ "UE-27",
+      geo == "RO" ~ "Rumanía"
+    ),
+    skills_above_basic = OBS_VALUE
+  )
+
+# -----------------------------
+# 3. UNIR Y ORDENAR
+# -----------------------------
+plot_df <- egov_sel |>
+  inner_join(skills_sel, by = "country") |>
+  mutate(
+    country = factor(
+      country,
+      levels = c("Rumanía", "UE-27", "España", "Países Bajos", "Dinamarca")
+    )
+  )
+
+# formato largo para los puntos
+points_df <- plot_df |>
+  pivot_longer(
+    cols = c(skills_above_basic, egov_use),
+    names_to = "metric",
+    values_to = "value"
+  ) |>
+  mutate(
+    metric = recode(
+      metric,
+      "skills_above_basic" = "Competencias digitales avanzadas",
+      "egov_use" = "Uso de administración electrónica"
+    )
+  )
+
+# -----------------------------
+# 4. GRAFICO
+# -----------------------------
+ggplot(plot_df, aes(y = country)) +
+  geom_segment(
+    aes(
+      x = skills_above_basic,
+      xend = egov_use,
+      yend = country
+    ),
+    color = "#C9CED6",
+    linewidth = 1.6
+  ) +
+  geom_point(
+    data = points_df |> filter(metric == "Competencias digitales avanzadas"),
+    aes(x = value, color = metric),
+    size = 4
+  ) +
+  geom_point(
+    data = points_df |> filter(metric == "Uso de administración electrónica"),
+    aes(x = value, color = metric),
+    size = 4
+  ) +
+  geom_text(
+    data = points_df,
+    aes(
+      x = value,
+      label = paste0(round(value, 1), "%"),
+      color = metric
+    ),
+    hjust = ifelse(points_df$metric == "Uso de administración electrónica", -0.15, 1.15),
+    size = 3.8,
+    show.legend = FALSE
+  ) +
+  scale_color_manual(values = c(
+    "Competencias digitales avanzadas" = "#D95F02",
+    "Uso de administración electrónica" = "#1B6CA8"
+  )) +
+  scale_x_continuous(
+    limits = c(0, 105),
+    breaks = seq(0, 100, 20),
+    labels = \(x) paste0(x, "%"),
+    expand = expansion(mult = c(0.01, 0.03))
+  ) +
+  labs(
+    # title = "¿Coinciden más competencias digitales y más uso de e-administración?",
+    # subtitle = "Comparación de cinco casos: porcentaje con skills digitales avanzadas y porcentaje que usa la administración electrónica, 2025",
+    x = NULL,
+    y = NULL,
+    color = NULL
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    panel.grid.minor = element_blank(),
+    panel.grid.major.y = element_blank(),
+    panel.grid.major.x = element_line(color = "#ECEFF4", linewidth = 0.6),
+    legend.position = "top",
+    plot.title = element_text(face = "bold", size = 17, color = "#2F3A4A"),
+    plot.subtitle = element_text(size = 11, color = "#5C6675"),
+    axis.text.y = element_text(size = 12, color = "#2F3A4A"),
+    axis.text.x = element_text(color = "#5B6573")
+  )
+```
+
+
+:::: story-side-text
+::: chart-source
+Fuente: Eurostat (isoc_sk_dskl_i21), skills digitales, 2024
+:::
+
+<ul><li>El gráfico compara dos indicadores distintos: las competencias digitales avanzadas de la población y el uso de la administración electrónica. La relación entre ambos es clara: allí donde las habilidades digitales son mayores, el uso de los servicios públicos en línea también tiende a ser más alto..</li>
+
+<li>Dinamarca y Países Bajos ilustran bien esa coincidencia, mientras que Rumanía se sitúa en el extremo contrario. España y la UE-27 quedan en una posición intermedia, lo que sugiere que la digitalización pública también depende de la preparación digital de la ciudadanía.</li>
+</ul>
+
+::::
+
+
+
+::: story-title
+Conclusión: una administración más digital exige también una ciudadanía acompañada
+:::
+
+::: story-texto
+Las gráficas muestran que la <strong>administración electrónica ya forma parte de la vida cotidiana de muchos europeos</strong>, pero su uso no está repartido de forma uniforme. La edad, la situación laboral, el tipo de trámite y el nivel de competencias digitales dibujan un mapa de diferencias claras entre países y dentro de cada país.
+<br><br>
+Los países con mejores habilidades digitales avanzadas son también los que más utilizan los servicios públicos en línea, lo que sugiere que la oferta digital solo se aprovecha plenamente cuando la ciudadanía se siente segura y capacitada. Al mismo tiempo, los usos más frecuentes siguen concentrándose en gestiones generales y relativamente sencillas, mientras que los trámites más específicos o complejos tienen menor presencia.
+<br><br>
+<strong>España se mueve en una posición intermedia:</strong> participa del avance digital europeo, pero arrastra las mismas brechas generacionales, laborales y de capacidades que se observan en el conjunto de la UE. Todo ello apunta a una conclusión común: para que la digitalización de la administración sea realmente inclusiva, no basta con desplegar servicios en internet; es necesario acompañar a la población, reducir las desigualdades digitales y diseñar trámites pensados desde la experiencia real de las personas.
+<br><br>
+
+:::
